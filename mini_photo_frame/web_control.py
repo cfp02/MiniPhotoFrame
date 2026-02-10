@@ -394,6 +394,7 @@ class PhotoFrameState:
         self._sleep_override = False
         self._unsleep_override = False
         self._queue_reference = None  # Reference to photos_to_display list
+        self._current_index = 0  # Current position in the queue
     
     def queue_action(self, action):
         """Queue an action to be executed by the main loop"""
@@ -462,6 +463,11 @@ class PhotoFrameState:
         """Set reference to the photo queue list for manipulation"""
         with self._lock:
             self._queue_reference = queue_list
+    
+    def set_current_index(self, index):
+        """Set the current index in the queue"""
+        with self._lock:
+            self._current_index = index
     
     def move_photo_in_queue(self, index, direction):
         """Move a photo in the queue (up, down, or to top)"""
@@ -597,13 +603,21 @@ class WebControlServer:
         
         @self.app.route('/api/queue', methods=['GET'])
         def get_queue():
-            """Get current photo queue order"""
+            """Get current photo queue order, starting from current photo"""
             queue_ref = self.state._queue_reference
             if queue_ref is None:
                 return jsonify({'queue': []})
             
             with self.state._lock:
-                queue = list(queue_ref) if queue_ref else []
+                if not queue_ref:
+                    return jsonify({'queue': []})
+                
+                # Get current index from status
+                current_idx = self.state._current_index
+                
+                # Return queue starting from current photo (current photo at top)
+                # This shows progress through the queue
+                queue = list(queue_ref[current_idx:]) if current_idx < len(queue_ref) else []
             
             return jsonify({'queue': queue})
         
@@ -615,7 +629,12 @@ class WebControlServer:
             if index is None:
                 return jsonify({'success': False, 'message': 'Missing photo_index'}), 400
             
-            success = self.state.move_photo_in_queue(index, 'up')
+            # Convert relative index (from displayed queue) to absolute index
+            with self.state._lock:
+                current_idx = self.state._current_index
+                absolute_index = current_idx + index
+            
+            success = self.state.move_photo_in_queue(absolute_index, 'up')
             return jsonify({'success': success, 'message': 'Moved up' if success else 'Cannot move up'})
         
         @self.app.route('/api/queue/move_down', methods=['POST'])
@@ -626,18 +645,30 @@ class WebControlServer:
             if index is None:
                 return jsonify({'success': False, 'message': 'Missing photo_index'}), 400
             
-            success = self.state.move_photo_in_queue(index, 'down')
+            # Convert relative index (from displayed queue) to absolute index
+            with self.state._lock:
+                current_idx = self.state._current_index
+                absolute_index = current_idx + index
+            
+            success = self.state.move_photo_in_queue(absolute_index, 'down')
             return jsonify({'success': success, 'message': 'Moved down' if success else 'Cannot move down'})
         
         @self.app.route('/api/queue/move_to_top', methods=['POST'])
         def move_to_top():
-            """Move photo to top of queue"""
+            """Move photo to top of queue (current position)"""
             data = request.get_json()
             index = data.get('photo_index')
             if index is None:
                 return jsonify({'success': False, 'message': 'Missing photo_index'}), 400
             
-            success = self.state.move_photo_in_queue(index, 'top')
+            # Convert relative index (from displayed queue) to absolute index
+            # Move to "top" means move to current position (index 0 in displayed queue = current_index in absolute)
+            with self.state._lock:
+                current_idx = self.state._current_index
+                absolute_index = current_idx + index
+            
+            # Move to current position (which is the "top" of the displayed queue)
+            success = self.state.move_photo_in_queue(absolute_index, 'top')
             return jsonify({'success': success, 'message': 'Moved to top' if success else 'Cannot move to top'})
         
         @self.app.route('/api/queue/search', methods=['GET'])
@@ -647,8 +678,16 @@ class WebControlServer:
             if not query:
                 return jsonify({'results': [], 'original_indices': []})
             
-            results, indices = self.state.search_queue(query)
-            return jsonify({'results': results, 'original_indices': indices})
+            results, absolute_indices = self.state.search_queue(query)
+            
+            # Convert absolute indices to relative indices (for display)
+            with self.state._lock:
+                current_idx = self.state._current_index
+                relative_indices = [idx - current_idx for idx in absolute_indices if idx >= current_idx]
+                # Filter results to only show those from current position onwards
+                filtered_results = [results[i] for i, abs_idx in enumerate(absolute_indices) if abs_idx >= current_idx]
+            
+            return jsonify({'results': filtered_results, 'original_indices': relative_indices})
     
     def start(self):
         """Start the web server in a separate thread"""

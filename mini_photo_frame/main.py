@@ -224,6 +224,8 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings, 
                     if len(photo_history) > 50:
                         photo_history.pop(0)
                     current_index += 1
+                    if web_state:
+                        web_state.set_current_index(current_index)
                     continue
                 elif web_action == "back":
                     if photo_history:
@@ -236,6 +238,8 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings, 
                     random.shuffle(photos_to_display)
                     current_index = 0
                     photo_history = []
+                    if web_state:
+                        web_state.set_current_index(current_index)
                     print("Web: Reshuffling photos...")
                     continue
                 elif web_action == "sleep":
@@ -405,9 +409,11 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings, 
             if settings_updated:
                 # If settings changed, reset everything
                 photos_to_display = all_photos
-                current_index = 0
-                photo_history = []
-                already_shown.clear()
+            current_index = 0
+            photo_history = []
+            already_shown.clear()
+            if web_state:
+                web_state.set_current_index(current_index)
                 if web_state:
                     web_state.set_queue_reference(photos_to_display)
             elif new_photos:
@@ -444,10 +450,13 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings, 
         photo_path = os.path.join(local_image_folder, photo_name)
         if not os.path.exists(photo_path):
             current_index += 1
+            if web_state:
+                web_state.set_current_index(current_index)
             continue
         
         # Update web status
         if web_state:
+            web_state.set_current_index(current_index)
             web_state.update_status(
                 current_photo=photo_name,
                 current_index=current_index,
@@ -470,6 +479,7 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings, 
             photo_history = []
             print("Reshuffling photos...")
             if web_state:
+                web_state.set_current_index(current_index)
                 web_state.set_queue_reference(photos_to_display)
         elif action == "new":
             # Force a sync check
@@ -478,6 +488,8 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings, 
         elif action == "back":
             if photo_history:
                 current_index = photo_history.pop()
+                if web_state:
+                    web_state.set_current_index(current_index)
                 if photos_to_display[current_index] in already_shown:
                     already_shown.remove(photos_to_display[current_index])
         elif action == "sleep":
@@ -493,6 +505,8 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings, 
             if len(photo_history) > 50:  # Limit history size
                 photo_history.pop(0)
             current_index += 1
+            if web_state:
+                web_state.set_current_index(current_index)
             
             # REMOVED: Auto-sync on 'next' keypress - this was causing 10-second delays
             # Sync now only happens:
