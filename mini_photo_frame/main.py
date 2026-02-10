@@ -15,7 +15,7 @@ from drive_manager import (
     ensure_default_settings_folders, check_internet_connection,
     update_setting_folder
 )
-from display_manager import show_photo, show_photo_simple
+from display_manager import show_photo, show_photo_simple, show_black_screen
 import cv2
 import numpy as np
 from screeninfo import get_monitors
@@ -249,59 +249,62 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings, 
                     web_state._unsleep_override = True
                     print("Web: Waking from sleep mode (temporary)")
         
-        # Check sleep mode
+        # Check sleep mode (always check overrides, even if sleep_enabled is False)
+        in_sleep_window = False
+        sleep_override_active = False
+        
+        # Check for manual sleep override first (works even if sleep_enabled is False)
+        if web_state and web_state._sleep_override:
+            in_sleep_window = True
+            sleep_override_active = True
+        
+        # Check time-based sleep if enabled
         if settings.get('sleep_enabled', False):
             current_time_str = datetime.now().strftime('%H:%M')
             sleep_start = settings.get('sleep_start_time', '23:00')
             sleep_end = settings.get('sleep_end_time', '06:00')
             
             # Handle overnight sleep (e.g., 23:00 to 06:00)
-            in_sleep_window = False
+            time_based_sleep = False
             if sleep_start > sleep_end:  # Overnight
-                in_sleep_window = current_time_str >= sleep_start or current_time_str < sleep_end
+                time_based_sleep = current_time_str >= sleep_start or current_time_str < sleep_end
             else:  # Same day
-                in_sleep_window = sleep_start <= current_time_str < sleep_end
+                time_based_sleep = sleep_start <= current_time_str < sleep_end
             
-            # Check overrides
-            if web_state:
-                if web_state._unsleep_override:
-                    in_sleep_window = False
-                elif web_state._sleep_override:
-                    in_sleep_window = True
+            # Check unsleep override (can override time-based sleep)
+            if web_state and web_state._unsleep_override:
+                time_based_sleep = False
             
-            # Reset overrides at boundary times
+            # Combine time-based sleep with override
+            if not sleep_override_active:  # Only use time-based if no manual override
+                in_sleep_window = time_based_sleep
+            
+            # Reset overrides at boundary times (only for time-based sleep)
             if web_state and (current_time_str == sleep_start or current_time_str == sleep_end):
-                web_state._sleep_override = False
-                web_state._unsleep_override = False
+                if not sleep_override_active:  # Don't reset if manual override is active
+                    web_state._sleep_override = False
+                    web_state._unsleep_override = False
+        
+        # Show black screen if in sleep window
+        if in_sleep_window:
+            # Show black screen instead of photo
+            print("Sleep mode: Displaying black screen")
+            action = show_black_screen(settings['display_interval'], web_state)
             
-            if in_sleep_window:
-                # Show black screen, skip photo display
-                # Create a black screen using OpenCV
-                from screeninfo import get_monitors as get_screen_monitors
-                screen = get_screen_monitors()[0]
-                screen_width = screen.width
-                screen_height = screen.height
-                black_screen = np.zeros((screen_height, screen_width, 3), dtype=np.uint8)
-                
-                window_name = "Photo Frame"
-                cv2.namedWindow(window_name, cv2.WND_PROP_FULLSCREEN)
-                cv2.setWindowProperty(window_name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
-                cv2.imshow(window_name, black_screen)
-                
-                # Wait briefly and check for wake command
-                key = cv2.waitKey(1000)
-                cv2.destroyAllWindows()
-                
-                if key == ord('u'):  # Unsleep key
-                    if web_state:
-                        web_state._unsleep_override = True
-                elif key == 27:  # ESC
-                    return
-                elif key == ord('z'):  # Sleep key (redundant but consistent)
-                    if web_state:
-                        web_state._sleep_override = True
-                
+            if action == "exit":
+                return
+            elif action == "unsleep":
+                if web_state:
+                    web_state._unsleep_override = True
+                    web_state._sleep_override = False  # Clear sleep override
+                    print("Waking from sleep mode")
                 continue
+            elif action == "sleep":
+                if web_state:
+                    web_state._sleep_override = True
+                continue
+            # Otherwise continue to next iteration (normal sleep cycle)
+            continue
         
         # Check internet connectivity periodically
         if current_time - last_internet_check >= internet_check_interval:
@@ -496,10 +499,15 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings, 
             if web_state:
                 web_state._sleep_override = True
                 print("Keyboard: Entering sleep mode (temporary)")
+            # Continue to next iteration to check sleep mode
+            continue
         elif action == "unsleep":
             if web_state:
                 web_state._unsleep_override = True
+                web_state._sleep_override = False  # Clear sleep override
                 print("Keyboard: Waking from sleep mode (temporary)")
+            # Continue to next iteration to check sleep mode
+            continue
         else:  # "next" or any other key
             photo_history.append(current_index)
             if len(photo_history) > 50:  # Limit history size

@@ -220,6 +220,56 @@ def show_photo(image_path, display_interval, rotation=0, state=None, show_captio
     cv2.destroyAllWindows()
     return "next"
 
+def show_black_screen(display_interval, state=None):
+    """Display a black screen for the specified interval"""
+    # Get screen dimensions
+    screen = get_monitors()[0]
+    screen_width = screen.width
+    screen_height = screen.height
+    
+    # Create black screen
+    black_screen = np.zeros((screen_height, screen_width, 3), dtype=np.uint8)
+    
+    # Display in fullscreen
+    window_name = "Photo Frame"
+    cv2.namedWindow(window_name, cv2.WND_PROP_FULLSCREEN)
+    cv2.setWindowProperty(window_name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
+    cv2.imshow(window_name, black_screen)
+    
+    # Wait for key press or interval, checking for web commands periodically
+    start_time = time.time()
+    remaining_time = display_interval
+    
+    while remaining_time > 0:
+        # Check for web command first
+        if state:
+            web_action = state.get_action()
+            if web_action:
+                cv2.destroyAllWindows()
+                return web_action
+        
+        # Short timeout wait (max 500ms) to allow periodic checks
+        wait_time = min(int(remaining_time * 1000), 500)
+        key = cv2.waitKey(wait_time)
+        
+        if key != -1:  # Key was pressed
+            cv2.destroyAllWindows()
+            if key == 27:  # ESC
+                return "exit"
+            elif key == ord('u'):  # Unsleep
+                return "unsleep"
+            elif key == ord('z'):  # Sleep (redundant but consistent)
+                return "sleep"
+            else:
+                return "next"
+        
+        # Update remaining time
+        elapsed = time.time() - start_time
+        remaining_time = display_interval - elapsed
+    
+    cv2.destroyAllWindows()
+    return "next"
+
 def show_photo_simple(image_path, display_interval, rotation=0, state=None, show_captions=True):
     """Display photo centered on screen with full black borders, no captions"""
     # Read image
@@ -303,3 +353,52 @@ def show_photo_simple(image_path, display_interval, rotation=0, state=None, show
     cv2.destroyAllWindows()
     return "next"
 
+def show_black_screen(display_interval, state=None):
+    """Display a black screen for the specified interval"""
+    # Get screen dimensions
+    screen = get_monitors()[0]
+    screen_width = screen.width
+    screen_height = screen.height
+    
+    # Create black screen
+    black_screen = np.zeros((screen_height, screen_width, 3), dtype=np.uint8)
+    
+    # Display in fullscreen
+    window_name = "Photo Frame"
+    cv2.namedWindow(window_name, cv2.WND_PROP_FULLSCREEN)
+    cv2.setWindowProperty(window_name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
+    cv2.imshow(window_name, black_screen)
+    
+    # Wait for key press or interval, checking for web commands periodically
+    start_time = time.time()
+    remaining_time = display_interval
+    
+    while remaining_time > 0:
+        # Check for web command first
+        if state:
+            web_action = state.get_action()
+            if web_action:
+                cv2.destroyAllWindows()
+                return web_action
+        
+        # Short timeout wait (max 500ms) to allow periodic checks
+        wait_time = min(int(remaining_time * 1000), 500)
+        key = cv2.waitKey(wait_time)
+        
+        if key != -1:  # Key was pressed
+            cv2.destroyAllWindows()
+            if key == 27:  # ESC
+                return "exit"
+            elif key == ord('u'):  # Unsleep
+                return "unsleep"
+            elif key == ord('z'):  # Sleep (redundant but consistent)
+                return "sleep"
+            else:
+                return "next"
+        
+        # Update remaining time
+        elapsed = time.time() - start_time
+        remaining_time = display_interval - elapsed
+    
+    cv2.destroyAllWindows()
+    return "next"
