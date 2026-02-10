@@ -6,6 +6,7 @@ import logging
 import os
 import platform
 import numpy as np
+import time
 
 # Suppress IPTCInfo warnings
 iptcinfo_logger = logging.getLogger('iptcinfo')
@@ -110,9 +111,44 @@ def get_display_image(image_path, rotation=0):
     
     return img
 
-def show_photo(image_path, display_interval, rotation=0):
+def show_photo(image_path, display_interval, rotation=0, state=None, show_captions=True):
     """Display photo with proper scaling and return key press"""
-    img = get_display_image(image_path, rotation)
+    # Get caption if show_captions is enabled
+    if show_captions:
+        img = get_display_image(image_path, rotation)
+    else:
+        # Get image without caption
+        target_width = 1800
+        target_height = 1200
+        
+        img = cv2.imread(image_path)
+        if img is None:
+            print(f"Error loading image: {image_path}")
+            return None
+        
+        # Apply rotation
+        if rotation not in [0, 90, 180, 270]:
+            rotation = 0
+        if rotation == 90:
+            img = cv2.rotate(img, cv2.ROTATE_90_CLOCKWISE)
+        elif rotation == 180:
+            img = cv2.rotate(img, cv2.ROTATE_180)
+        elif rotation == 270:
+            img = cv2.rotate(img, cv2.ROTATE_90_COUNTERCLOCKWISE)
+        
+        # Scale image to target dimensions
+        img_height, img_width = img.shape[:2]
+        img_aspect_ratio = img_width / img_height
+        
+        if img_height > img_width:  # Portrait
+            new_height = target_height
+            new_width = int(target_height * img_aspect_ratio)
+        else:  # Landscape
+            new_width = target_width
+            new_height = target_height
+            
+        img = cv2.resize(img, (new_width, new_height))
+    
     if img is None:
         return None
         
@@ -144,24 +180,47 @@ def show_photo(image_path, display_interval, rotation=0):
     cv2.setWindowProperty(window_name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
     cv2.imshow(window_name, img)
     
-    # Wait for key press or interval
-    key = cv2.waitKey(display_interval * 1000)
-    cv2.destroyAllWindows()
+    # Wait for key press or interval, checking for web commands periodically
+    start_time = time.time()
+    remaining_time = display_interval
     
-    if key == -1:  # No key pressed
-        return "next"
-    elif key == 27:  # ESC
-        return "exit"
-    elif key == ord('r'):  # Reshuffle
-        return "reshuffle"
-    elif key == ord('n'):  # New images
-        return "new"
-    elif key == ord('b'):  # Back
-        return "back"
-    else:
-        return "next"
+    while remaining_time > 0:
+        # Check for web command first
+        if state:
+            web_action = state.get_action()
+            if web_action:
+                cv2.destroyAllWindows()
+                return web_action
+        
+        # Short timeout wait (max 500ms) to allow periodic checks
+        wait_time = min(int(remaining_time * 1000), 500)
+        key = cv2.waitKey(wait_time)
+        
+        if key != -1:  # Key was pressed
+            cv2.destroyAllWindows()
+            if key == 27:  # ESC
+                return "exit"
+            elif key == ord('r'):  # Reshuffle
+                return "reshuffle"
+            elif key == ord('n'):  # New images
+                return "new"
+            elif key == ord('b'):  # Back
+                return "back"
+            elif key == ord('z'):  # Sleep
+                return "sleep"
+            elif key == ord('u'):  # Unsleep
+                return "unsleep"
+            else:
+                return "next"
+        
+        # Update remaining time
+        elapsed = time.time() - start_time
+        remaining_time = display_interval - elapsed
+    
+    cv2.destroyAllWindows()
+    return "next"
 
-def show_photo_simple(image_path, display_interval, rotation=0):
+def show_photo_simple(image_path, display_interval, rotation=0, state=None, show_captions=True):
     """Display photo centered on screen with full black borders, no captions"""
     # Read image
     img = cv2.imread(image_path)
@@ -204,19 +263,43 @@ def show_photo_simple(image_path, display_interval, rotation=0):
     cv2.setWindowProperty(window_name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
     cv2.imshow(window_name, canvas)
     
-    # Wait for key press or interval
-    key = cv2.waitKey(display_interval * 1000)
-    cv2.destroyAllWindows()
+    # Wait for key press or interval, checking for web commands periodically
+    start_time = time.time()
+    remaining_time = display_interval
     
-    if key == -1:  # No key pressed
-        return "next"
-    elif key == 27:  # ESC
-        return "exit"
-    elif key == ord('r'):  # Reshuffle
-        return "reshuffle"
-    elif key == ord('n'):  # New images
-        return "new"
-    elif key == ord('b'):  # Back
-        return "back"
-    else:
-        return "next"
+    while remaining_time > 0:
+        # Check for web command first
+        if state:
+            web_action = state.get_action()
+            if web_action:
+                cv2.destroyAllWindows()
+                return web_action
+        
+        # Short timeout wait (max 500ms) to allow periodic checks
+        wait_time = min(int(remaining_time * 1000), 500)
+        key = cv2.waitKey(wait_time)
+        
+        if key != -1:  # Key was pressed
+            cv2.destroyAllWindows()
+            if key == 27:  # ESC
+                return "exit"
+            elif key == ord('r'):  # Reshuffle
+                return "reshuffle"
+            elif key == ord('n'):  # New images
+                return "new"
+            elif key == ord('b'):  # Back
+                return "back"
+            elif key == ord('z'):  # Sleep
+                return "sleep"
+            elif key == ord('u'):  # Unsleep
+                return "unsleep"
+            else:
+                return "next"
+        
+        # Update remaining time
+        elapsed = time.time() - start_time
+        remaining_time = display_interval - elapsed
+    
+    cv2.destroyAllWindows()
+    return "next"
+

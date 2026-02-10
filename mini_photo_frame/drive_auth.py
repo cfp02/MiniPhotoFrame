@@ -25,7 +25,12 @@ def get_service_account_path():
         # In deployed mode, service_account is next to the executable
         return os.path.join(get_base_path(), 'service_account')
     else:
-        # In development mode, service_account is in the project root
+        # In development mode, check multiple locations:
+        # 1. First check in mini_photo_frame directory (same level as main.py)
+        mini_photo_frame_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'service_account')
+        if os.path.exists(mini_photo_frame_path):
+            return mini_photo_frame_path
+        # 2. Fall back to project root
         return os.path.join(get_base_path(), 'service_account')
 
 def authenticate_google_drive():
@@ -41,7 +46,7 @@ def authenticate_google_drive():
         if not is_frozen():
             print("\nDevelopment mode instructions:")
             print("1. Get your service account JSON from Google Cloud Console")
-            print("2. Place it in the 'service_account' folder in your project root")
+            print("2. Place it in the 'service_account' folder in mini_photo_frame/ or project root")
         return None
 
     # Find JSON file in service_account directory
@@ -53,7 +58,7 @@ def authenticate_google_drive():
         if not is_frozen():
             print("\nDevelopment mode instructions:")
             print("1. Get your service account JSON from Google Cloud Console")
-            print("2. Place it in the 'service_account' folder in your project root")
+            print("2. Place it in the 'service_account' folder in mini_photo_frame/ or project root")
         return None
     
     # Use the first JSON file found

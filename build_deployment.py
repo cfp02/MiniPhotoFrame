@@ -59,21 +59,30 @@ Setup Instructions:
 Configuration:
 1. Local config.txt file (basic settings):
    - Display interval: 45 minutes per photo
-   - Sync interval: Checks for new photos every 5 minutes
+   - Sync interval: Checks for new photos once per day (24 hours)
    - Shuffle mode: On by default
    - Images path: Where to store downloaded photos
+   - Web server: Enabled by default on port 5000
 
 2. Google Drive settings (dynamic settings):
    The program will create a 'settings' folder in your Google Drive where
    you can change settings by creating/renaming folders:
    - display_interval_mins_45 (changes display time to 45 minutes)
-   - sync_interval_mins_5 (changes sync interval to 5 minutes)
+   - sync_interval_mins_1440 (changes sync interval to 24 hours)
    - shuffle_true/shuffle_false (enables/disables shuffle)
+
+3. Web Interface:
+   Access the web control interface at http://<device-ip>:5000
+   - Control photos (next, back, reshuffle, sync)
+   - Update settings in real-time
+   - View and reorder photo queue
+   - Search photos in queue
 
 Note: 
 - Google Drive settings override local config.txt settings
 - Set IMAGES_PATH in config.txt to keep photos between updates
 - Default storage is in the 'images' folder next to the executable
+- Web server allows remote control from any device on your network
 """)
 
     # Create config file
@@ -102,9 +111,9 @@ ROTATION=0
 # Can be overridden by creating a folder named 'display_interval_mins_45' in the settings folder
 DISPLAY_INTERVAL=2700
 
-# Sync interval in seconds (5 minutes default)
-# Can be overridden by creating a folder named 'sync_interval_mins_5' in the settings folder
-SYNC_INTERVAL=300
+# Sync interval in seconds (24 hours/once per day default)
+# Can be overridden by creating a folder named 'sync_interval_mins_1440' in the settings folder
+SYNC_INTERVAL=86400
 
 # Whether to shuffle photos after showing new ones
 # Can be overridden by creating a folder named 'shuffle_true' or 'shuffle_false' in the settings folder
@@ -125,7 +134,27 @@ LOG_LEVEL=INFO
 #   Windows: IMAGES_PATH=C:/PhotoFrame/images
 #   Mac/Linux: IMAGES_PATH=/Users/username/PhotoFrame/images
 #   Relative: IMAGES_PATH=../persistent_images
-IMAGES_PATH=""")
+IMAGES_PATH=
+
+# Web server settings
+# Enable web server for remote control via browser
+WEB_ENABLED=true
+WEB_PORT=5000
+
+# Show captions overlay (true/false)
+# Only applies to 'original' display mode
+SHOW_CAPTIONS=true
+
+# Sleep mode settings
+# Enable sleep mode to turn off display during specified hours
+SLEEP_ENABLED=false
+SLEEP_START_TIME=23:00
+SLEEP_END_TIME=06:00
+
+# Config sync mode (immediate or on_sync)
+# immediate: Save settings to Google Drive immediately when changed via web
+# on_sync: Batch settings changes and save during next photo sync
+CONFIG_SYNC_MODE=immediate""")
 
     print(f"""
 Deployment package created successfully!
@@ -136,7 +165,11 @@ To deploy:
 3. Edit 'deployment/config.txt' to set your Google Drive folder ID
 4. (Optional) Set IMAGES_PATH in config.txt for persistent storage
 5. Run 'deployment/photo_frame{exe_extension}'
+
+Web Interface:
+- Access the web control at http://<device-ip>:5000
+- Control photos, update settings, and manage queue remotely
 """)
 
 if __name__ == "__main__":
-    build_executable() 
+    build_executable()

@@ -388,6 +388,58 @@ def ensure_default_settings_folders(service, settings_folder_id, default_setting
         logger.error(f"Error ensuring default settings folders: {str(e)}")
         raise
 
+def update_setting_folder(service, settings_folder_id, setting_name, setting_value, default_settings):
+    """Update a setting folder in Google Drive by deleting old ones and creating a new one"""
+    try:
+        # Determine the folder name based on setting type
+        folder_name = None
+        if setting_name == 'display_interval':
+            folder_name = f'display_interval_mins_{setting_value // 60}'
+        elif setting_name == 'sync_interval':
+            folder_name = f'sync_interval_mins_{setting_value // 60}'
+        elif setting_name == 'shuffle':
+            folder_name = f'shuffle_{str(setting_value).lower()}'
+        elif setting_name == 'search':
+            folder_name = f'search_{setting_value}' if setting_value else None
+        else:
+            logger.warning(f"Unknown setting type for Drive sync: {setting_name}")
+            return False
+        
+        if not folder_name:
+            return False
+        
+        # Find and delete old folders of the same type
+        query = f"mimeType='application/vnd.google-apps.folder' and '{settings_folder_id}' in parents"
+        results = service.files().list(q=query, spaces='drive', fields="files(id, name)").execute()
+        folders = results.get('files', [])
+        
+        # Delete old folders of this setting type
+        prefix_map = {
+            'display_interval': 'display_interval_mins_',
+            'sync_interval': 'sync_interval_mins_',
+            'shuffle': 'shuffle_',
+            'search': 'search_'
+        }
+        
+        prefix = prefix_map.get(setting_name)
+        if prefix:
+            for folder in folders:
+                if folder['name'].lower().startswith(prefix.lower()):
+                    try:
+                        service.files().delete(fileId=folder['id']).execute()
+                        logger.info(f"Deleted old settings folder: {folder['name']}")
+                    except Exception as e:
+                        logger.error(f"Error deleting old folder {folder['name']}: {e}")
+        
+        # Create new folder
+        create_folder(service, folder_name, settings_folder_id)
+        logger.info(f"Created new settings folder: {folder_name}")
+        return True
+        
+    except Exception as e:
+        logger.error(f"Error updating setting folder for {setting_name}: {e}")
+        return False
+
 def check_internet_connection():
     """Check if there is an active internet connection"""
     try:

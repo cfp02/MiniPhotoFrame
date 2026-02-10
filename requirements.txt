@@ -10,3 +10,5 @@ setuptools
 iptcinfo3
 pyautogui
 pygame
+flask
+flask-cors

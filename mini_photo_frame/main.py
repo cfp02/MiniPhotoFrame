@@ -12,11 +12,17 @@ import drive_manager
 from drive_manager import (
     create_drive_service, download_photo,
     get_or_create_settings_folder, get_settings_from_folders,
-    ensure_default_settings_folders, check_internet_connection
+    ensure_default_settings_folders, check_internet_connection,
+    update_setting_folder
 )
 from display_manager import show_photo, show_photo_simple
+import cv2
+import numpy as np
+from screeninfo import get_monitors
 from datetime import datetime, timedelta
 import logging
+import threading
+from web_control import PhotoFrameState, WebControlServer
 
 def move_mouse_to_corner():
     """Move mouse to bottom right corner"""
@@ -33,9 +39,15 @@ def load_config():
     config = {
         'FOLDER_ID': None,
         'DISPLAY_INTERVAL': 45 * 60,  # 45 minutes default
-        'SYNC_INTERVAL': 5 * 60,      # 5 minutes default
+        'SYNC_INTERVAL': 24 * 60 * 60,  # 24 hours/once per day default
         'SHUFFLE': True,              # Shuffle by default after showing new photos
         'LOG_LEVEL': 'INFO',          # Default logging level
+        'WEB_PORT': 5000,              # Web server port
+        'WEB_ENABLED': True,           # Enable web server by default
+        'SLEEP_ENABLED': False,        # Sleep mode disabled by default
+        'SLEEP_START_TIME': '23:00',   # Sleep start time
+        'SLEEP_END_TIME': '06:00',     # Sleep end time
+        'CONFIG_SYNC_MODE': 'immediate',  # Config sync mode
     }
     
     # Try to find config file in different locations
@@ -54,6 +66,8 @@ def load_config():
             config_path = path
             break
     
+
+    # Load config file into config dictionary
     if config_path:
         print(f"Using config file: {config_path}")
         with open(config_path, 'r') as f:
@@ -68,6 +82,12 @@ def load_config():
         config['SYNC_INTERVAL'] = int(config['SYNC_INTERVAL'])
         if 'SHUFFLE' in config:
             config['SHUFFLE'] = config['SHUFFLE'].lower() == 'true'
+        if 'WEB_PORT' in config:
+            config['WEB_PORT'] = int(config['WEB_PORT'])
+        if 'WEB_ENABLED' in config:
+            config['WEB_ENABLED'] = config['WEB_ENABLED'].lower() == 'true'
+        if 'SLEEP_ENABLED' in config:
+            config['SLEEP_ENABLED'] = config['SLEEP_ENABLED'].lower() == 'true'
         
         # Set logging level
         if 'LOG_LEVEL' in config:
@@ -158,7 +178,7 @@ def get_images_path(config):
     
     return result
 
-def run_digital_picture_frame(folder_id, local_image_folder, service, settings):
+def run_digital_picture_frame(folder_id, local_image_folder, service, settings, web_state=None):
     """Run the picture frame with the given settings"""
     # Initial sync
     new_photos, all_photos = sync_drive_images(service, folder_id, local_image_folder, settings)
@@ -177,10 +197,107 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings):
 
     # Get display function based on config
     display_func = show_photo_simple if settings.get('display_mode') == 'simple' else show_photo
+    
+    # Initialize web state with current settings if provided
+    if web_state:
+        web_state.initialize_settings(settings)
+        web_state.set_queue_reference(photos_to_display)
 
     while True:
         current_time = time.time()
         settings_updated = False
+        
+        # Check for web actions first (highest priority)
+        if web_state:
+            web_action = web_state.get_action()
+            if web_action:
+                if web_action == "sync":
+                    # Force immediate sync (bypasses interval check)
+                    last_sync_time = 0
+                    last_settings_check = 0
+                    print("Web: Triggering manual sync...")
+                elif web_action == "exit":
+                    print("Web: Exit requested")
+                    return
+                elif web_action == "next":
+                    photo_history.append(current_index)
+                    if len(photo_history) > 50:
+                        photo_history.pop(0)
+                    current_index += 1
+                    continue
+                elif web_action == "back":
+                    if photo_history:
+                        current_index = photo_history.pop()
+                        if photos_to_display[current_index] in already_shown:
+                            already_shown.remove(photos_to_display[current_index])
+                    continue
+                elif web_action == "reshuffle":
+                    already_shown.clear()
+                    random.shuffle(photos_to_display)
+                    current_index = 0
+                    photo_history = []
+                    print("Web: Reshuffling photos...")
+                    continue
+                elif web_action == "sleep":
+                    web_state._sleep_override = True
+                    print("Web: Entering sleep mode (temporary)")
+                elif web_action == "unsleep":
+                    web_state._unsleep_override = True
+                    print("Web: Waking from sleep mode (temporary)")
+        
+        # Check sleep mode
+        if settings.get('sleep_enabled', False):
+            current_time_str = datetime.now().strftime('%H:%M')
+            sleep_start = settings.get('sleep_start_time', '23:00')
+            sleep_end = settings.get('sleep_end_time', '06:00')
+            
+            # Handle overnight sleep (e.g., 23:00 to 06:00)
+            in_sleep_window = False
+            if sleep_start > sleep_end:  # Overnight
+                in_sleep_window = current_time_str >= sleep_start or current_time_str < sleep_end
+            else:  # Same day
+                in_sleep_window = sleep_start <= current_time_str < sleep_end
+            
+            # Check overrides
+            if web_state:
+                if web_state._unsleep_override:
+                    in_sleep_window = False
+                elif web_state._sleep_override:
+                    in_sleep_window = True
+            
+            # Reset overrides at boundary times
+            if web_state and (current_time_str == sleep_start or current_time_str == sleep_end):
+                web_state._sleep_override = False
+                web_state._unsleep_override = False
+            
+            if in_sleep_window:
+                # Show black screen, skip photo display
+                # Create a black screen using OpenCV
+                from screeninfo import get_monitors as get_screen_monitors
+                screen = get_screen_monitors()[0]
+                screen_width = screen.width
+                screen_height = screen.height
+                black_screen = np.zeros((screen_height, screen_width, 3), dtype=np.uint8)
+                
+                window_name = "Photo Frame"
+                cv2.namedWindow(window_name, cv2.WND_PROP_FULLSCREEN)
+                cv2.setWindowProperty(window_name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
+                cv2.imshow(window_name, black_screen)
+                
+                # Wait briefly and check for wake command
+                key = cv2.waitKey(1000)
+                cv2.destroyAllWindows()
+                
+                if key == ord('u'):  # Unsleep key
+                    if web_state:
+                        web_state._unsleep_override = True
+                elif key == 27:  # ESC
+                    return
+                elif key == ord('z'):  # Sleep key (redundant but consistent)
+                    if web_state:
+                        web_state._sleep_override = True
+                
+                continue
         
         # Check internet connectivity periodically
         if current_time - last_internet_check >= internet_check_interval:
@@ -194,6 +311,40 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings):
             elif not was_offline and is_offline:
                 print("\nInternet connection lost. Operating in offline mode.")
             last_internet_check = current_time
+        
+        # Check for web setting updates
+        if web_state:
+            web_settings = web_state.get_all_settings()
+            config_sync_mode = settings.get('config_sync_mode', 'immediate')
+            
+            for key, value in web_settings.items():
+                if key in settings and settings[key] != value:
+                    old_value = settings[key]
+                    settings[key] = value
+                    print(f"Web: Updated {key}: {old_value} -> {value}")
+                    
+                    # Handle config persistence
+                    if config_sync_mode == 'immediate' and not is_offline:
+                        # Update Google Drive settings folder immediately
+                        try:
+                            settings_folder_id = get_or_create_settings_folder(service, folder_id)
+                            # Update the setting folder in Google Drive
+                            if update_setting_folder(service, settings_folder_id, key, value, settings):
+                                print(f"Synced {key} to Google Drive")
+                            else:
+                                print(f"Could not sync {key} to Google Drive")
+                        except Exception as e:
+                            print(f"Error syncing setting to Google Drive: {e}")
+                    else:  # 'on_sync'
+                        # Add to pending changes
+                        web_state.add_pending_config_change(key, value)
+                    
+                    # Mark as updated if it affects sync/display behavior
+                    if key in ['display_interval', 'sync_interval', 'shuffle', 'display_mode', 'show_captions', 'sleep_enabled', 'sleep_start_time', 'sleep_end_time']:
+                        settings_updated = True
+                    # Update display function if mode changed
+                    if key == 'display_mode':
+                        display_func = show_photo_simple if value == 'simple' else show_photo
         
         # Check for settings updates periodically
         if not is_offline and current_time - last_settings_check >= settings_check_interval:
@@ -215,6 +366,9 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings):
                         print(f"Search query updated: {new_settings.get('search', '(none)')}")
                         settings_updated = True
                     settings.update(new_settings)
+                    # Update web state with new settings
+                    if web_state:
+                        web_state.initialize_settings(settings)
             except Exception as e:
                 print(f"\nError checking settings: {str(e)}")
                 print("Continuing with current settings...")
@@ -223,20 +377,47 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings):
         # Check for new photos on interval or if settings were updated
         if not is_offline and (settings_updated or current_time - last_sync_time >= settings['sync_interval']):
             print("Checking for new photos...")
+            
+            # Apply pending config changes during sync if using 'on_sync' mode
+            if web_state and settings.get('config_sync_mode') == 'on_sync':
+                pending_changes = web_state.get_pending_config_changes()
+                if pending_changes:
+                    try:
+                        settings_folder_id = get_or_create_settings_folder(service, folder_id)
+                        # Update Google Drive settings folders with pending changes
+                        for key, value in pending_changes.items():
+                            if update_setting_folder(service, settings_folder_id, key, value, settings):
+                                print(f"Synced pending change {key} to Google Drive")
+                            else:
+                                print(f"Could not sync pending change {key} to Google Drive")
+                        web_state.clear_pending_config_changes()
+                        print("Applied pending config changes to Google Drive")
+                    except Exception as e:
+                        print(f"Error applying pending config changes: {e}")
+            
             new_photos, all_photos = sync_drive_images(service, folder_id, local_image_folder, settings)
             last_sync_time = current_time
+            
+            # Update queue reference in web_state
+            if web_state:
+                web_state.set_queue_reference(photos_to_display)
+            
             if settings_updated:
                 # If settings changed, reset everything
                 photos_to_display = all_photos
                 current_index = 0
                 photo_history = []
                 already_shown.clear()
+                if web_state:
+                    web_state.set_queue_reference(photos_to_display)
             elif new_photos:
                 # Insert new photos at current position
                 photos_before = photos_to_display[:current_index]
                 photos_after = photos_to_display[current_index:]
                 photos_to_display = photos_before + new_photos + [p for p in photos_after if p not in new_photos]
                 print(f"Added {len(new_photos)} new photos at current position in the queue")
+                if web_state:
+                    web_state.set_queue_reference(photos_to_display)
 
         # Handle end of list
         if current_index >= len(photos_to_display):
@@ -264,10 +445,21 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings):
         if not os.path.exists(photo_path):
             current_index += 1
             continue
+        
+        # Update web status
+        if web_state:
+            web_state.update_status(
+                current_photo=photo_name,
+                current_index=current_index,
+                total_photos=len(photos_to_display),
+                is_online=not is_offline,
+                last_sync_time=datetime.fromtimestamp(last_sync_time).strftime('%Y-%m-%d %H:%M:%S') if last_sync_time > 0 else None
+            )
             
         print(f"Showing photo: {photo_name}")
         already_shown.add(photo_name)  # Mark this photo as shown
-        action = display_func(photo_path, settings['display_interval'], settings['rotation'])
+        show_captions = settings.get('show_captions', True)
+        action = display_func(photo_path, settings['display_interval'], settings['rotation'], web_state, show_captions)
         
         if action == "exit":
             return
@@ -277,6 +469,8 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings):
             current_index = 0
             photo_history = []
             print("Reshuffling photos...")
+            if web_state:
+                web_state.set_queue_reference(photos_to_display)
         elif action == "new":
             # Force a sync check
             last_sync_time = 0
@@ -286,24 +480,26 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings):
                 current_index = photo_history.pop()
                 if photos_to_display[current_index] in already_shown:
                     already_shown.remove(photos_to_display[current_index])
+        elif action == "sleep":
+            if web_state:
+                web_state._sleep_override = True
+                print("Keyboard: Entering sleep mode (temporary)")
+        elif action == "unsleep":
+            if web_state:
+                web_state._unsleep_override = True
+                print("Keyboard: Waking from sleep mode (temporary)")
         else:  # "next" or any other key
             photo_history.append(current_index)
             if len(photo_history) > 50:  # Limit history size
                 photo_history.pop(0)
             current_index += 1
             
-            # Quick check for new photos on 'next'
-            if current_time - last_sync_time >= 30:  # Only check if it's been at least 30 seconds
-                temp_settings = settings.copy()
-                temp_settings.pop('search', None)  # Remove search to preserve current order
-                new_photos, _ = sync_drive_images(service, folder_id, local_image_folder, temp_settings)
-                last_sync_time = current_time
-                if new_photos:
-                    # Insert new photos at current position
-                    photos_before = photos_to_display[:current_index]
-                    photos_after = photos_to_display[current_index:]
-                    photos_to_display = photos_before + new_photos + [p for p in photos_after if p not in new_photos]
-                    print(f"Added {len(new_photos)} new photos at current position in the queue")
+            # REMOVED: Auto-sync on 'next' keypress - this was causing 10-second delays
+            # Sync now only happens:
+            # - On initial startup
+            # - When sync_interval has elapsed (defaults to 24 hours)
+            # - When manually triggered via web server
+            # - When settings are updated from Google Drive
 
 def main():
     # Move mouse to corner at startup
@@ -331,6 +527,15 @@ def main():
     if not service:
         return
     
+    # Initialize web server if enabled
+    web_state = None
+    web_server = None
+    if config.get('WEB_ENABLED', True):
+        web_state = PhotoFrameState()
+        web_server = WebControlServer(web_state, port=config.get('WEB_PORT', 5000))
+        web_server.start()
+        print(f"\nWeb control server started on http://0.0.0.0:{config.get('WEB_PORT', 5000)}")
+    
     # Convert config to settings format
     settings = {
         'display_interval': config['DISPLAY_INTERVAL'],
@@ -338,7 +543,12 @@ def main():
         'shuffle': config.get('SHUFFLE', True),
         'filter': None,
         'display_mode': config.get('DISPLAY_MODE', 'original'),  # Default to original mode if not specified
-        'rotation': int(config.get('ROTATION', '0'))  # Default to 0 if not specified
+        'rotation': int(config.get('ROTATION', '0')),  # Default to 0 if not specified
+        'show_captions': config.get('SHOW_CAPTIONS', 'true').lower() == 'true' if 'SHOW_CAPTIONS' in config else True,
+        'sleep_enabled': config.get('SLEEP_ENABLED', False),
+        'sleep_start_time': config.get('SLEEP_START_TIME', '23:00'),
+        'sleep_end_time': config.get('SLEEP_END_TIME', '06:00'),
+        'config_sync_mode': config.get('CONFIG_SYNC_MODE', 'immediate')
     }
     
     print(f"\nUsing display mode: {settings['display_mode']}")
@@ -365,7 +575,7 @@ def main():
         print(f"Shuffle mode: {settings['shuffle']}")
         
         # Start the photo frame with the service object (so it can recover when internet returns)
-        run_digital_picture_frame(config['FOLDER_ID'], local_image_folder, service, settings)
+        run_digital_picture_frame(config['FOLDER_ID'], local_image_folder, service, settings, web_state)
         return
     
     # Online mode - proceed with normal startup
@@ -383,9 +593,10 @@ def main():
     print(f"Sync interval: {settings['sync_interval'] // 60} minutes")
     print(f"Shuffle mode: {settings['shuffle']}")
     
-    run_digital_picture_frame(config['FOLDER_ID'], local_image_folder, service, settings)
+    run_digital_picture_frame(config['FOLDER_ID'], local_image_folder, service, settings, web_state)
 
 if __name__ == "__main__":
     main()
+
 
 

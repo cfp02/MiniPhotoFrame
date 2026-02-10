@@ -104,9 +104,9 @@ ROTATION=0
 # Can be overridden by creating a folder named 'display_interval_mins_45' in the settings folder
 DISPLAY_INTERVAL=2700
 
-# Sync interval in seconds (5 minutes default)
-# Can be overridden by creating a folder named 'sync_interval_mins_5' in the settings folder
-SYNC_INTERVAL=300
+# Sync interval in seconds (24 hours/once per day default)
+# Can be overridden by creating a folder named 'sync_interval_mins_1440' in the settings folder
+SYNC_INTERVAL=86400
 
 # Whether to shuffle photos after showing new ones
 # Can be overridden by creating a folder named 'shuffle_true' or 'shuffle_false' in the settings folder
@@ -123,7 +123,27 @@ LOG_LEVEL=INFO
 
 # Path to store downloaded images (optional)
 # If not specified, will use 'images' folder in the same directory as the executable
-IMAGES_PATH=""")
+IMAGES_PATH=
+
+# Web server settings
+# Enable web server for remote control via browser
+WEB_ENABLED=true
+WEB_PORT=5000
+
+# Show captions overlay (true/false)
+# Only applies to 'original' display mode
+SHOW_CAPTIONS=true
+
+# Sleep mode settings
+# Enable sleep mode to turn off display during specified hours
+SLEEP_ENABLED=false
+SLEEP_START_TIME=23:00
+SLEEP_END_TIME=06:00
+
+# Config sync mode (immediate or on_sync)
+# immediate: Save settings to Google Drive immediately when changed via web
+# on_sync: Batch settings changes and save during next photo sync
+CONFIG_SYNC_MODE=immediate""")
 
     print("""
 Deployment package created successfully!
