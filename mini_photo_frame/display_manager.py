@@ -198,20 +198,16 @@ def show_photo(image_path, display_interval, rotation=0, state=None, show_captio
         
         if key != -1:  # Key was pressed
             cv2.destroyAllWindows()
-            if key == 27:  # ESC
-                return "exit"
-            elif key == ord('r'):  # Reshuffle
-                return "reshuffle"
-            elif key == ord('n'):  # New images
-                return "new"
-            elif key == ord('b'):  # Back
-                return "back"
-            elif key == ord('z'):  # Sleep
-                return "sleep"
-            elif key == ord('u'):  # Unsleep
-                return "unsleep"
-            else:
-                return "next"
+            # Keyboard mapping
+            key_actions = {
+                27: "exit",           # ESC
+                ord('r'): "reshuffle",
+                ord('n'): "new",
+                ord('b'): "back",
+                ord('z'): "sleep",
+                ord('u'): "unsleep",
+            }
+            return key_actions.get(key, "next")
         
         # Update remaining time
         elapsed = time.time() - start_time
@@ -331,20 +327,16 @@ def show_photo_simple(image_path, display_interval, rotation=0, state=None, show
         
         if key != -1:  # Key was pressed
             cv2.destroyAllWindows()
-            if key == 27:  # ESC
-                return "exit"
-            elif key == ord('r'):  # Reshuffle
-                return "reshuffle"
-            elif key == ord('n'):  # New images
-                return "new"
-            elif key == ord('b'):  # Back
-                return "back"
-            elif key == ord('z'):  # Sleep
-                return "sleep"
-            elif key == ord('u'):  # Unsleep
-                return "unsleep"
-            else:
-                return "next"
+            # Keyboard mapping
+            key_actions = {
+                27: "exit",           # ESC
+                ord('r'): "reshuffle",
+                ord('n'): "new",
+                ord('b'): "back",
+                ord('z'): "sleep",
+                ord('u'): "unsleep",
+            }
+            return key_actions.get(key, "next")
         
         # Update remaining time
         elapsed = time.time() - start_time

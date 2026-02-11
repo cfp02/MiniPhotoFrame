@@ -77,22 +77,25 @@ def load_config():
                     key, value = line.split('=', 1)
                     config[key.strip()] = value.strip()
         
-        # Convert values to appropriate types
-        config['DISPLAY_INTERVAL'] = int(config['DISPLAY_INTERVAL'])
-        config['SYNC_INTERVAL'] = int(config['SYNC_INTERVAL'])
-        if 'SHUFFLE' in config:
-            config['SHUFFLE'] = config['SHUFFLE'].lower() == 'true'
-        if 'WEB_PORT' in config:
-            config['WEB_PORT'] = int(config['WEB_PORT'])
-        if 'WEB_ENABLED' in config:
-            config['WEB_ENABLED'] = config['WEB_ENABLED'].lower() == 'true'
-        if 'SLEEP_ENABLED' in config:
-            config['SLEEP_ENABLED'] = config['SLEEP_ENABLED'].lower() == 'true'
+        # Convert values to appropriate types using mapping
+        type_converters = {
+            'DISPLAY_INTERVAL': int,
+            'SYNC_INTERVAL': int,
+            'WEB_PORT': int,
+            'SHUFFLE': lambda x: x.lower() == 'true',
+            'WEB_ENABLED': lambda x: x.lower() == 'true',
+            'SLEEP_ENABLED': lambda x: x.lower() == 'true',
+        }
+        
+        for key, converter in type_converters.items():
+            if key in config:
+                config[key] = converter(config[key])
         
         # Set logging level
         if 'LOG_LEVEL' in config:
             log_level = config['LOG_LEVEL'].upper()
-            if log_level in ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']:
+            valid_levels = {'DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'}
+            if log_level in valid_levels:
                 logging.getLogger().setLevel(getattr(logging, log_level))
                 print(f"Setting log level to: {log_level}")
     else:
@@ -211,11 +214,13 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings, 
         if web_state:
             web_action = web_state.get_action()
             if web_action:
+                # Web action handlers using dictionary mapping
+                handled = False
                 if web_action == "sync":
-                    # Force immediate sync (bypasses interval check)
                     last_sync_time = 0
                     last_settings_check = 0
                     print("Web: Triggering manual sync...")
+                    handled = True
                 elif web_action == "exit":
                     print("Web: Exit requested")
                     return
@@ -251,60 +256,50 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings, 
         
         # Check sleep mode (always check overrides, even if sleep_enabled is False)
         in_sleep_window = False
-        sleep_override_active = False
         
         # Check for manual sleep override first (works even if sleep_enabled is False)
         if web_state and web_state._sleep_override:
             in_sleep_window = True
-            sleep_override_active = True
-        
-        # Check time-based sleep if enabled
-        if settings.get('sleep_enabled', False):
+        # Check time-based sleep if enabled and no manual override
+        elif settings.get('sleep_enabled', False):
             current_time_str = datetime.now().strftime('%H:%M')
             sleep_start = settings.get('sleep_start_time', '23:00')
             sleep_end = settings.get('sleep_end_time', '06:00')
             
             # Handle overnight sleep (e.g., 23:00 to 06:00)
-            time_based_sleep = False
             if sleep_start > sleep_end:  # Overnight
-                time_based_sleep = current_time_str >= sleep_start or current_time_str < sleep_end
+                in_sleep_window = current_time_str >= sleep_start or current_time_str < sleep_end
             else:  # Same day
-                time_based_sleep = sleep_start <= current_time_str < sleep_end
+                in_sleep_window = sleep_start <= current_time_str < sleep_end
             
             # Check unsleep override (can override time-based sleep)
             if web_state and web_state._unsleep_override:
-                time_based_sleep = False
+                in_sleep_window = False
             
-            # Combine time-based sleep with override
-            if not sleep_override_active:  # Only use time-based if no manual override
-                in_sleep_window = time_based_sleep
-            
-            # Reset overrides at boundary times (only for time-based sleep)
+            # Reset overrides at boundary times
             if web_state and (current_time_str == sleep_start or current_time_str == sleep_end):
-                if not sleep_override_active:  # Don't reset if manual override is active
-                    web_state._sleep_override = False
-                    web_state._unsleep_override = False
+                web_state._sleep_override = False
+                web_state._unsleep_override = False
         
         # Show black screen if in sleep window
         if in_sleep_window:
-            # Show black screen instead of photo
             print("Sleep mode: Displaying black screen")
             action = show_black_screen(settings['display_interval'], web_state)
             
+            # Sleep action handlers
             if action == "exit":
                 return
             elif action == "unsleep":
                 if web_state:
                     web_state._unsleep_override = True
-                    web_state._sleep_override = False  # Clear sleep override
+                    web_state._sleep_override = False
                     print("Waking from sleep mode")
                 continue
             elif action == "sleep":
                 if web_state:
                     web_state._sleep_override = True
                 continue
-            # Otherwise continue to next iteration (normal sleep cycle)
-            continue
+            continue  # Normal sleep cycle
         
         # Check internet connectivity periodically
         if current_time - last_internet_check >= internet_check_interval:
@@ -347,7 +342,11 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings, 
                         web_state.add_pending_config_change(key, value)
                     
                     # Mark as updated if it affects sync/display behavior
-                    if key in ['display_interval', 'sync_interval', 'shuffle', 'display_mode', 'show_captions', 'sleep_enabled', 'sleep_start_time', 'sleep_end_time']:
+                    settings_that_trigger_update = {
+                        'display_interval', 'sync_interval', 'shuffle', 'display_mode', 
+                        'show_captions', 'sleep_enabled', 'sleep_start_time', 'sleep_end_time'
+                    }
+                    if key in settings_that_trigger_update:
                         settings_updated = True
                     # Update display function if mode changed
                     if key == 'display_mode':
@@ -363,14 +362,19 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings, 
                 new_settings, _ = get_settings_from_folders(service, settings_folder_id, settings)
                 if new_settings != settings:
                     print("\nSettings updated from Google Drive folders:")
-                    if new_settings['display_interval'] != settings['display_interval']:
-                        print(f"Display interval: {new_settings['display_interval'] // 60} minutes")
-                    if new_settings['sync_interval'] != settings['sync_interval']:
-                        print(f"Sync interval: {new_settings['sync_interval'] // 60} minutes")
-                    if new_settings['shuffle'] != settings['shuffle']:
-                        print(f"Shuffle mode: {new_settings['shuffle']}")
+                    # Settings that need formatted output
+                    setting_messages = {
+                        'display_interval': lambda v: f"Display interval: {v // 60} minutes",
+                        'sync_interval': lambda v: f"Sync interval: {v // 60} minutes",
+                        'shuffle': lambda v: f"Shuffle mode: {v}",
+                        'search': lambda v: f"Search query updated: {v or '(none)'}",
+                    }
+                    
+                    for key, msg_func in setting_messages.items():
+                        if new_settings.get(key) != settings.get(key):
+                            print(msg_func(new_settings.get(key)))
+                    
                     if new_settings.get('search') != settings.get('search'):
-                        print(f"Search query updated: {new_settings.get('search', '(none)')}")
                         settings_updated = True
                     settings.update(new_settings)
                     # Update web state with new settings
@@ -412,12 +416,11 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings, 
             if settings_updated:
                 # If settings changed, reset everything
                 photos_to_display = all_photos
-            current_index = 0
-            photo_history = []
-            already_shown.clear()
-            if web_state:
-                web_state.set_current_index(current_index)
+                current_index = 0
+                photo_history = []
+                already_shown.clear()
                 if web_state:
+                    web_state.set_current_index(current_index)
                     web_state.set_queue_reference(photos_to_display)
             elif new_photos:
                 # Insert new photos at current position
@@ -473,10 +476,11 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings, 
         show_captions = settings.get('show_captions', True)
         action = display_func(photo_path, settings['display_interval'], settings['rotation'], web_state, show_captions)
         
+        # Handle display actions
         if action == "exit":
             return
         elif action == "reshuffle":
-            already_shown.clear()  # Reset on manual reshuffle
+            already_shown.clear()
             random.shuffle(photos_to_display)
             current_index = 0
             photo_history = []
@@ -485,7 +489,6 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings, 
                 web_state.set_current_index(current_index)
                 web_state.set_queue_reference(photos_to_display)
         elif action == "new":
-            # Force a sync check
             last_sync_time = 0
             last_settings_check = 0
         elif action == "back":
@@ -499,18 +502,16 @@ def run_digital_picture_frame(folder_id, local_image_folder, service, settings, 
             if web_state:
                 web_state._sleep_override = True
                 print("Keyboard: Entering sleep mode (temporary)")
-            # Continue to next iteration to check sleep mode
             continue
         elif action == "unsleep":
             if web_state:
                 web_state._unsleep_override = True
-                web_state._sleep_override = False  # Clear sleep override
+                web_state._sleep_override = False
                 print("Keyboard: Waking from sleep mode (temporary)")
-            # Continue to next iteration to check sleep mode
             continue
         else:  # "next" or any other key
             photo_history.append(current_index)
-            if len(photo_history) > 50:  # Limit history size
+            if len(photo_history) > 50:
                 photo_history.pop(0)
             current_index += 1
             if web_state:
